@@ -1,0 +1,25 @@
+# Falco baseline configuration for head-to-head benchmark evaluation
+# Uses Modern eBPF probe (CO-RE) so no kernel headers or driver compilation is required.
+
+engine:
+  kind: modern_ebpf
+
+json_output: true
+json_include_output_property: true
+json_include_tags_property: true
+
+log_stderr: true
+log_syslog: false
+log_level: info
+
+file_output:
+  enabled: true
+  keep_alive: false
+  filename: /var/log/falco/falco-alerts.jsonl
+
+stdout_output:
+  enabled: true
+
+rules_files:
+  - /etc/falco/falco_rules.yaml
+  - /etc/falco/falco_rules.local.yaml

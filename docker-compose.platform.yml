@@ -1,0 +1,50 @@
+services:
+  platform_db:
+    image: postgres:16-alpine
+    container_name: drift_platform_db
+    environment:
+      POSTGRES_DB: driftdb
+      POSTGRES_USER: drift_admin
+      POSTGRES_PASSWORD: drift_password
+    ports:
+      - "5433:5432"
+    volumes:
+      - platform_pgdata:/var/lib/postgresql/data
+      - ./backend/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U drift_admin -d driftdb"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend_api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: drift_backend_api
+    environment:
+      DATABASE_URL: postgresql://drift_admin:drift_password@platform_db:5432/driftdb
+      PROFILE_PATH: /app/data/profile.json
+      BENCHMARK_JSON_PATH: /app/results/benchmark_summary.json
+      ALLOW_DOCKER_ACTIONS: "false"
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+      - ./results:/app/results
+    depends_on:
+      platform_db:
+        condition: service_healthy
+
+  dashboard_ui:
+    build:
+      context: ./dashboard
+      dockerfile: Dockerfile
+    container_name: drift_dashboard_ui
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend_api
+
+volumes:
+  platform_pgdata:

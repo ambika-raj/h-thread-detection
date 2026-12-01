@@ -1,0 +1,51 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: target_postgres
+    environment:
+      POSTGRES_DB: appdb
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: secretpass
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin -d appdb"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - app_net
+
+  flask_api:
+    build: ./flask_app
+    container_name: target_flask
+    image: testbed-flask_api:latest
+    environment:
+      DB_HOST: db
+      DB_NAME: appdb
+      DB_USER: admin
+      DB_PASS: secretpass
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - app_net
+
+  nginx_web:
+    image: nginx:alpine
+    container_name: target_nginx
+    ports:
+      - "8080:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - flask_api
+    networks:
+      - app_net
+
+volumes:
+  pgdata:
+
+networks:
+  app_net:
+    driver: bridge
