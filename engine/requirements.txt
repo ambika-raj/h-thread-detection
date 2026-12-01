@@ -1,0 +1,2 @@
+# Core engine uses Python 3.11+ standard library for minimal runtime overhead.
+# Optional HTTP client / system metrics libraries are listed in backend/ and scripts/.
