@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import func
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from backend.db import (
@@ -57,12 +57,25 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# app.add_middleware(
+#     CORSMiddleware,
+#     allow_origins=["*"],
+#     allow_credentials=True,
+#     allow_methods=["*"],
+#     allow_headers=["*"],
+# )
+
+FRONTEND_ORIGINS = os.getenv(
+    "FRONTEND_ORIGINS",
+    "http://localhost:5173,http://127.0.0.1:5173"
+).split(",")
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=FRONTEND_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
 )
 
 
@@ -97,9 +110,24 @@ def _container_to_out(row: ContainerModel) -> ContainerOut:
     )
 
 
+# @app.get("/health")
+# def health() -> Dict[str, str]:
+#     return {"status": "ok"}
+
 @app.get("/health")
-def health() -> Dict[str, str]:
-    return {"status": "ok"}
+def health(db: Session = Depends(get_db)) -> Dict[str, str]:
+    try:
+        db.execute(text("SELECT 1"))
+        return {
+            "status": "ok",
+            "database": "connected"
+        }
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Database unavailable"
+        ) from exc
+
 
 
 @app.get("/api/containers", response_model=List[ContainerOut])
@@ -232,16 +260,61 @@ def update_alert_status(
 @app.post("/api/events/ingest")
 def ingest_event(payload: NormalizedEventIn, db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Evaluate a normalized event against stored profile and persist only if drift occurs."""
+    # container = (
+    #     db.query(ContainerModel)
+    #     .filter(ContainerModel.image_name == payload.image_name)
+    #     .first()
+    # )
+    # profiles: Dict[str, ImageProfile] = {}
+    # if container and container.profile_json:
+    #     profiles[payload.image_name] = ImageProfile.from_dict(container.profile_json)
+    # elif PROFILE_PATH.exists():
+    #     profiles = BehavioralProfiler.load(PROFILE_PATH)
+
+
+    # Find the exact container, not just another container
+    # running the same image.
     container = (
         db.query(ContainerModel)
-        .filter(ContainerModel.image_name == payload.image_name)
+        .filter(ContainerModel.container_id == payload.container_id)
         .first()
     )
+
     profiles: Dict[str, ImageProfile] = {}
-    if container and container.profile_json:
-        profiles[payload.image_name] = ImageProfile.from_dict(container.profile_json)
-    elif PROFILE_PATH.exists():
-        profiles = BehavioralProfiler.load(PROFILE_PATH)
+    file_profiles = (
+        BehavioralProfiler.load(PROFILE_PATH)
+        if PROFILE_PATH.exists()
+        else {}
+    )
+
+    profile = file_profiles.get(payload.image_name)
+
+    # Automatically register previously unknown containers.
+    if container is None:
+        profile_json = profile.to_dict() if profile else {}
+
+        container = ContainerModel(
+            container_id=payload.container_id,
+            container_name=payload.container_id[:128],
+            image_name=payload.image_name,
+            status="MONITORED",
+            profile_json=profile_json,
+            convergence_status=(
+                profile.convergence.converged if profile else False
+            ),
+            updated_at=utcnow(),
+        )
+        db.add(container)
+        db.flush()
+
+    # Use the registered container's learned profile.
+    if container.profile_json:
+        profiles[payload.image_name] = ImageProfile.from_dict(
+            container.profile_json
+        )
+    elif profile:
+        profiles[payload.image_name] = profile
+
 
     detector = DriftDetector(profiles=profiles)
     norm_ev = NormalizedEvent.from_dict(payload.model_dump())
